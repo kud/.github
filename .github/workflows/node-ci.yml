@@ -1,0 +1,98 @@
+name: Node CI
+
+# Reusable: installs a Node project and runs its checks, each only where the
+# package.json script exists. Node comes from .nvmrc, .node-version,
+# .tool-versions, a mise.toml `node` pin or package.json `engines.node`, in that
+# order, else the current LTS. npm ci when a package-lock.json exists, with the
+# npm cache; npm install otherwise.
+#
+# Call it from any repository, with a concurrency group so a new push cancels
+# the run it supersedes (private repositories spend metered minutes):
+#
+#   on:
+#     pull_request:
+#     push:
+#       branches: [main]
+#
+#   concurrency:
+#     group: ci-${{ github.ref }}
+#     cancel-in-progress: true
+#
+#   jobs:
+#     ci:
+#       uses: kud/.github/.github/workflows/node-ci.yml@main
+#
+# `scripts` sets which scripts run, in order (default: lint typecheck test build);
+# pass "typecheck build lint" for a linter that reads the build output.
+
+on:
+  workflow_call:
+    inputs:
+      scripts:
+        description: package.json scripts to run, space-separated, in order
+        type: string
+        default: lint typecheck test build
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Find the Node version
+        id: node
+        run: |
+          file="" version="" cache=""
+          if [ -f .nvmrc ]; then file=.nvmrc
+          elif [ -f .node-version ]; then file=.node-version
+          elif [ -f .tool-versions ] && grep -q '^nodejs ' .tool-versions; then file=.tool-versions
+          else
+            for f in mise.toml .mise.toml; do
+              [ -f "$f" ] || continue
+              version=$(sed -n 's/^[[:space:]]*node[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | head -n 1)
+              [ -n "$version" ] && break
+            done
+            if [ -z "$version" ]; then
+              if node -e 'process.exit(require("./package.json").engines?.node ? 0 : 1)'; then file=package.json
+              else version="lts/*"
+              fi
+            fi
+          fi
+          [ -f package-lock.json ] && cache=npm
+          echo "Node from: ${file:-$version}"
+          { echo "file=$file"; echo "version=$version"; echo "cache=$cache"; } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          node-version-file: ${{ steps.node.outputs.file }}
+          cache: ${{ steps.node.outputs.cache }}
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+          else npm install --no-audit --no-fund
+          fi
+
+      - name: Run the checks
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+        run: |
+          for name in $SCRIPTS; do
+            cmd=$(node -p "require('./package.json').scripts?.[process.argv[1]] ?? ''" "$name")
+            case "$cmd" in
+              "") echo "No $name script: skipped."; continue ;;
+              *"no test specified"*) echo "Placeholder $name script: skipped."; continue ;;
+            esac
+            echo "::group::npm run $name"
+            npm run "$name"
+            echo "::endgroup::"
+          done
