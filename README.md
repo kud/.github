@@ -16,6 +16,27 @@ jobs:
 
 Findings are redacted in the log. A failed run means a secret reached a commit: rewrite the commits before merging, and rotate the secret if it was pushed anywhere public.
 
+## Node CI
+
+Installs a Node project and runs its `lint`, `typecheck`, `test` and `build` scripts, each only where it exists in `package.json`. Node comes from `.nvmrc`, `.node-version`, `.tool-versions`, a `mise.toml` pin or `engines.node`, else the current LTS; `npm ci` with the npm cache when a lockfile exists. One short job, ten minutes at most.
+
+```yaml
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: kud/.github/.github/workflows/node-ci.yml@main
+```
+
+The concurrency group cancels a run once a newer push supersedes it, which matters on private repositories, whose minutes are metered. `with: { scripts: "typecheck build lint" }` changes which scripts run and in what order, for a linter that reads the build output.
+
 ## Comms thread
 
 A composite action that opens a thread in a [Todoist Comms](https://comms.todoist.com) channel, or closes one, as whoever owns the token: one thread per alert, closed once the problem is gone. It runs as a step in the calling job, with the runner's own Node.js and no dependencies.
