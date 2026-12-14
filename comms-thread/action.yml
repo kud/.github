@@ -18,14 +18,17 @@ inputs:
   thread-id:
     description: Thread to reply to, close or reopen (every mode but open)
     default: ""
-  title:
-    description: Thread title (mode open)
+  # There is no title or content input on purpose: a `with:` value is printed
+  # in the caller's run log, public on a public repository. The text comes
+  # from a file the caller wrote, or from the dispatch event, never the log.
+  title-file:
+    description: Path to a file holding the thread title (mode open)
     default: ""
-  content:
-    description: Thread body (open) or the comment (reply, close, reopen); Markdown. Leave empty with inputs-from-event
+  content-file:
+    description: Path to a file holding the thread body (open) or the comment (reply, close, reopen); Markdown
     default: ""
   inputs-from-event:
-    description: '"true" reads title and content from the workflow_dispatch inputs of the same names, so they never appear in the run log'
+    description: '"true" reads title and content from the workflow_dispatch inputs of the same names instead of the files'
     default: "false"
   id:
     description: Id for the new thread (open) or comment (other modes), minted by the caller with `node post.js --new-id`; empty mints one
@@ -37,7 +40,7 @@ inputs:
     description: Comma-separated numeric user ids to notify instead; overrides notify
     default: ""
   dry-run:
-    description: Print the request instead of sending it
+    description: Print the request instead of sending it, with the title and content redacted
     default: "false"
 
 outputs:
@@ -58,8 +61,10 @@ runs:
         COMMS_MODE: ${{ inputs.mode }}
         COMMS_CHANNEL_ID: ${{ inputs.channel-id }}
         COMMS_THREAD_ID: ${{ inputs.thread-id }}
-        COMMS_TITLE: ${{ inputs.title }}
-        COMMS_CONTENT: ${{ inputs.content }}
+        # A step's env is printed in the run log: only paths go here, never
+        # the text. test/leak.test.js fails on any route for title or content.
+        COMMS_TITLE_FILE: ${{ inputs.title-file }}
+        COMMS_CONTENT_FILE: ${{ inputs.content-file }}
         COMMS_NOTIFY: ${{ inputs.notify }}
         COMMS_RECIPIENTS: ${{ inputs.recipients }}
         COMMS_INPUTS_FROM_EVENT: ${{ inputs.inputs-from-event }}

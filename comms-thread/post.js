@@ -1,10 +1,12 @@
 import { appendFileSync, readFileSync } from "node:fs"
-import { buildRequest, InputError, send, threadUrl } from "./lib/comms.js"
+import { buildRequest, InputError, redact, send, threadUrl } from "./lib/comms.js"
 import { isCommsId, newId } from "./lib/id.js"
 
 // Entry point of the composite action. Inputs arrive as COMMS_* variables
-// (action.yml maps them); outputs go to $GITHUB_OUTPUT.
-// `node post.js --dry-run` prints the request body instead of sending it;
+// (action.yml maps them), the title and content as files or from the
+// dispatch event; outputs go to $GITHUB_OUTPUT.
+// `node post.js --dry-run` prints the request body, title and content
+// redacted, instead of sending it;
 // `node post.js --new-id` prints a fresh Comms id and exits.
 //
 // COMMS_ID, when set, is the id of the new thread (open) or comment (every
@@ -13,9 +15,10 @@ import { isCommsId, newId } from "./lib/id.js"
 // session) knows the thread id before it dispatches.
 //
 // COMMS_INPUTS_FROM_EVENT=true reads the title and content from the
-// workflow_dispatch event's inputs instead of COMMS_TITLE and COMMS_CONTENT,
-// so they never pass through a step's env, which the run log prints: on a
-// public repository that log is public.
+// workflow_dispatch event's inputs; otherwise they come from the files named
+// by COMMS_TITLE_FILE and COMMS_CONTENT_FILE. Neither passes through a step's
+// env or a `with:` value, which the run log prints: on a public repository
+// that log is public.
 
 const env = process.env
 const dryRun = process.argv.includes("--dry-run")
@@ -25,10 +28,25 @@ const output = (name, value) => {
 }
 
 const fromEvent = () => {
-  if (env.COMMS_INPUTS_FROM_EVENT !== "true") return {}
   const inputs = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs ?? {}
   return { title: inputs.title, content: inputs.content }
 }
+
+const fromFile = (path, name) => {
+  if (!path) return undefined
+  try {
+    return readFileSync(path, "utf8").replace(/\n$/, "")
+  } catch (error) {
+    throw new InputError(`${name} cannot be read: ${error.code ?? error.message}`)
+  }
+}
+
+// Title and content never come from the environment: a step's env is
+// printed in the run log.
+const message = () =>
+  env.COMMS_INPUTS_FROM_EVENT === "true"
+    ? fromEvent()
+    : { title: fromFile(env.COMMS_TITLE_FILE, "title-file"), content: fromFile(env.COMMS_CONTENT_FILE, "content-file") }
 
 const presetId = () => {
   if (!env.COMMS_ID) return undefined
@@ -41,19 +59,19 @@ const main = async () => {
     console.log(newId())
     return
   }
-  const event = fromEvent()
+  const text = message()
   const request = buildRequest({
     mode: env.COMMS_MODE,
     channelId: env.COMMS_CHANNEL_ID,
     threadId: env.COMMS_THREAD_ID,
-    title: event.title ?? env.COMMS_TITLE,
-    content: event.content ?? env.COMMS_CONTENT,
+    title: text.title,
+    content: text.content,
     notify: env.COMMS_NOTIFY,
     recipients: env.COMMS_RECIPIENTS,
   }, presetId())
 
   if (dryRun) {
-    console.log(JSON.stringify(request, null, 2))
+    console.log(JSON.stringify(redact(request), null, 2))
     return
   }
 
