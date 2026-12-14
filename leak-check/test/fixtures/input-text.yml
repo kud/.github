@@ -1,0 +1,12 @@
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        type: string
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: some/notify@v1
+        with:
+          title: ${{ inputs.title }}

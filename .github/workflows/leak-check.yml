@@ -1,0 +1,233 @@
+name: Leak check
+
+# Reusable: fails when a workflow or composite action could print private text
+# in a public run log or job summary:
+#
+#   input-text     a text-named input (title, body, message, notes…) expanded
+#                  into run:, with:, env: or a step name
+#   output-text    a text-named step output expanded the same way
+#   xtrace         set -x, bash -x and friends
+#   comms-id       a hard-coded Comms channel or thread id
+#   summary-input  an input written to $GITHUB_STEP_SUMMARY
+#
+# Content that is public anyway passes through .github/leak-check-allow.txt,
+# one entry per line, each with its reason:
+#
+#   rule | path | text on the flagged line | reason
+#
+# An entry that no longer matches anything fails the run, so the list cannot
+# go stale. Before scanning, every rule is run against a built-in probe and
+# the job fails if one of them stays silent.
+#
+# The scanner lives inline below, so pinning this file to a commit pins it.
+#
+#   jobs:
+#     leak-check:
+#       uses: kud/.github/.github/workflows/leak-check.yml@<sha>
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Scan workflows and actions
+        id: scan
+        run: |
+          cat > "$RUNNER_TEMP/leak-check.mjs" <<'SCANNER'
+          // Scans a repository's workflows and composite actions for routes by which
+          // private text could reach a public run log. Usage: node leak-check.mjs [root]
+          // Exit 0 clean, 1 findings, 2 broken allowlist or a rule that no longer fires.
+          import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+          import { join, relative, sep } from "node:path"
+
+          const OPEN = "$" + "{{"
+          const SUMMARY = "GITHUB_STEP_" + "SUMMARY"
+          const ALLOW_FILE = ".github/leak-check-allow.txt"
+          const SKIP_DIRS = new Set([".git", "node_modules", "vendor", "dist", "build", ".next"])
+          const TEXT = /(^|[._-])(title|content|body|message|msg|text|summary|notes?|description|prompt|digest|report|comment|payload|changelog|markdown|html|announcement)($|[._-])/i
+          const NOT_TEXT = /[._-](file|path|dir|id|ids|url|ref|sha|number|count|name|channel)$/i
+          const EXPRESSION = /\$\{\{([^}]*)\}\}/g
+          const INPUT_REF = /\b(?:github\.event\.inputs|inputs)(?:\.([\w-]+)|\[\s*['"]([\w-]+)['"]\s*\])/g
+          const PAYLOAD_REF = /\bgithub\.event\.client_payload((?:\.[\w-]+|\[\s*['"][\w-]+['"]\s*\])*)/g
+          const OUTPUT_REF = /\b(?:steps|needs)\.[\w-]+\.outputs(?:\.([\w-]+)|\[\s*['"]([\w-]+)['"]\s*\])/g
+          const XTRACE = [/\bset\s+-[a-z]*x[a-z]*\b/, /\bset\s+-o\s+xtrace\b/, /(^|[\s;|&(])(ba|z|k|da)?sh\s+-[a-z]*x/]
+          const COMMS_ID = /\bC[hi][A-Za-z0-9]{17,22}\b/g
+          const PRINTED = new Set(["run", "with", "env", "name"])
+          const KEY = /^(\s*)(-\s+)?([\w-]+)\s*:(\s*(.*))?$/
+
+          const isText = (name) => TEXT.test(name) && !NOT_TEXT.test(name)
+          const looksLikeId = (id) => /\d/.test(id.slice(2)) || (/[A-Z]/.test(id.slice(2)) && /[a-z]/.test(id.slice(2)))
+
+          const refs = (expr) => {
+            const found = { inputs: [], payload: [], outputs: [] }
+            for (const m of expr.matchAll(INPUT_REF)) found.inputs.push(m[1] ?? m[2])
+            for (const m of expr.matchAll(PAYLOAD_REF)) found.payload.push(m[1].replace(/[[\]'"\s]/g, ".").split(".").filter(Boolean))
+            for (const m of expr.matchAll(OUTPUT_REF)) found.outputs.push(m[1] ?? m[2])
+            return found
+          }
+
+          // One file: a small indentation tracker tells which key a line belongs to
+          // (run, with, env, name, if…), and whether it sits inside a block scalar.
+          export const scanYaml = (text, file) => {
+            const findings = []
+            const add = (rule, line, message) => findings.push({ rule, file, line, message })
+            const stack = []
+            let block = -1
+            let summaryHeredoc = null
+            const fromInputs = new Set()
+            text.split("\n").forEach((raw, index) => {
+              const line = index + 1
+              for (const m of raw.matchAll(COMMS_ID)) {
+                if (looksLikeId(m[0])) add("comms-id", line, `a hard-coded Comms id (${m[0].slice(0, 4)}…); read it from a secret or variable`)
+              }
+              if (!raw.trim()) return
+              const col = raw.search(/\S/)
+              if (block >= 0 && col <= block) block = -1
+              let isComment = false
+              if (block < 0) {
+                if (raw.trim().startsWith("#")) isComment = true
+                else {
+                  const key = raw.match(KEY)
+                  const itemCol = col
+                  while (stack.length && stack.at(-1).col >= itemCol) stack.pop()
+                  if (key) {
+                    const keyCol = key[1].length + (key[2]?.length ?? 0)
+                    while (stack.length && stack.at(-1).col >= keyCol) stack.pop()
+                    stack.push({ col: keyCol, key: key[3] })
+                    if (/^[|>][-+0-9]*\s*(#.*)?$/.test(key[5] ?? "")) block = keyCol
+                  }
+                }
+              }
+              if (isComment) return
+              const context = [...stack].reverse().find((s) => PRINTED.has(s.key) || ["if", "uses", "shell", "inputs", "outputs"].includes(s.key))?.key
+              const printed = PRINTED.has(context)
+              const code = raw.replace(/\s#.*$/, "")
+
+              const exprs = [...code.matchAll(EXPRESSION)].map((m) => m[1])
+              const toSummary = context === "run" && (code.includes(SUMMARY) || summaryHeredoc !== null)
+              for (const expr of exprs) {
+                const r = refs(expr)
+                if (printed) {
+                  for (const name of r.inputs) if (isText(name)) add("input-text", line, `the "${name}" input is expanded into ${context}:, which the run log prints`)
+                  for (const path of r.payload) if (path.some(isText)) add("input-text", line, `client_payload.${path.join(".")} is expanded into ${context}:, which the run log prints`)
+                  for (const name of r.outputs) if (isText(name)) add("output-text", line, `the "${name}" step output is expanded into ${context}:, which the run log prints; pass it through a file`)
+                }
+                if (toSummary && (r.inputs.length || r.payload.length)) add("summary-input", line, "an input is written to the job summary, which is public")
+                const envKey = context === "env" && code.match(/^\s*([A-Za-z_]\w*)\s*:/)
+                if (envKey && (r.inputs.length || r.payload.length)) fromInputs.add(envKey[1])
+              }
+              if (toSummary && !exprs.length) {
+                const via = [...fromInputs].find((name) => new RegExp("\\$\\{?" + name + "\\b").test(code))
+                if (via) add("summary-input", line, `$${via} carries an input into the job summary, which is public`)
+              }
+              if (context === "run" || context === "shell") {
+                if (XTRACE.some((re) => re.test(code))) add("xtrace", line, "shell tracing prints every expanded command, secrets' neighbours included")
+              }
+              if (context === "run") {
+                if (summaryHeredoc !== null && code.trim() === summaryHeredoc) summaryHeredoc = null
+                else if (code.includes(SUMMARY)) {
+                  const heredoc = code.match(/<<-?\s*['"]?(\w+)['"]?/)
+                  if (heredoc) summaryHeredoc = heredoc[1]
+                }
+              } else summaryHeredoc = null
+            })
+            return findings
+          }
+
+          const walk = (dir) =>
+            readdirSync(dir).flatMap((name) => {
+              if (SKIP_DIRS.has(name)) return []
+              const path = join(dir, name)
+              const stat = statSync(path, { throwIfNoEntry: false })
+              if (!stat) return []
+              return stat.isDirectory() ? walk(path) : [path]
+            })
+
+          const isTarget = (rel) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(rel) || /(^|\/)action\.ya?ml$/.test(rel)
+
+          export const readAllowlist = (text) => {
+            const entries = []
+            const errors = []
+            text.split("\n").forEach((raw, index) => {
+              const line = raw.trim()
+              if (!line || line.startsWith("#")) return
+              const parts = line.split("|").map((p) => p.trim())
+              if (parts.length !== 4 || parts.some((p) => !p)) {
+                errors.push(`${ALLOW_FILE}:${index + 1}: expected "rule | path | text on the line | reason"`)
+                return
+              }
+              const [rule, path, needle, reason] = parts
+              if (reason.length < 10) errors.push(`${ALLOW_FILE}:${index + 1}: give a real reason, not "${reason}"`)
+              entries.push({ rule, path, needle, reason, line: index + 1, used: false })
+            })
+            return { entries, errors }
+          }
+
+          // A rule that stops firing would pass every repository in silence, so each
+          // run first proves every rule still catches its own probe.
+          const PROBE = [
+            "on: workflow_dispatch",
+            "jobs:",
+            "  probe:",
+            "    runs-on: ubuntu-latest",
+            "    env:",
+            "      CHANNEL: C" + "hPr0beAbCdEf123456789",
+            "    steps:",
+            "      - run: |",
+            "          set " + "-x",
+            "          echo '" + OPEN + " inputs.title }}' >> \"$" + SUMMARY + "\"",
+            "      - id: note",
+            "        run: echo done",
+            "      - uses: some/notify@v1",
+            "        with:",
+            "          text: " + OPEN + " steps.note.outputs.message }}",
+          ].join("\n")
+          const RULES = ["comms-id", "xtrace", "input-text", "summary-input", "output-text"]
+
+          export const selfTest = () => {
+            const fired = new Set(scanYaml(PROBE, "probe").map((f) => f.rule))
+            return RULES.filter((rule) => !fired.has(rule))
+          }
+
+          export const run = (root) => {
+            const silent = selfTest()
+            if (silent.length) {
+              console.log(`::error::leak-check is broken: these rules no longer fire on their probe: ${silent.join(", ")}.`)
+              return 2
+            }
+            const allowPath = join(root, ALLOW_FILE)
+            const { entries, errors } = existsSync(allowPath) ? readAllowlist(readFileSync(allowPath, "utf8")) : { entries: [], errors: [] }
+            const files = walk(root).map((p) => relative(root, p).split(sep).join("/")).filter(isTarget).sort()
+            const findings = []
+            for (const file of files) {
+              const lines = readFileSync(join(root, file), "utf8").split("\n")
+              for (const finding of scanYaml(lines.join("\n"), file)) {
+                const text = lines[finding.line - 1]
+                const entry = entries.find((e) => (e.rule === finding.rule || e.rule === "*") && e.path === file && text.includes(e.needle))
+                if (entry) entry.used = true
+                else findings.push(finding)
+              }
+            }
+            for (const f of findings) console.log(`::error file=${f.file},line=${f.line},title=leak-check ${f.rule}::${f.message}`)
+            for (const e of entries.filter((e) => !e.used)) errors.push(`${ALLOW_FILE}:${e.line}: matches nothing any more; remove it`)
+            for (const message of errors) console.log(`::error file=${ALLOW_FILE}::${message}`)
+            const allowed = entries.filter((e) => e.used).length
+            console.log(`leak-check: ${files.length} file(s), ${findings.length} finding(s), ${allowed} allowed, ${errors.length} allowlist problem(s).`)
+            if (errors.length) return 2
+            return findings.length ? 1 : 0
+          }
+
+          if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split(sep).pop())) process.exit(run(process.argv[2] ?? "."))
+          SCANNER
+          node "$RUNNER_TEMP/leak-check.mjs" .

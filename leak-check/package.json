@@ -1,0 +1,13 @@
+{
+  "name": "leak-check",
+  "private": true,
+  "type": "module",
+  "description": "Probes for the reusable leak-check workflow",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

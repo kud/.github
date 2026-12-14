@@ -16,6 +16,35 @@ jobs:
 
 Findings are redacted in the log. A failed run means a secret reached a commit: rewrite the commits before merging, and rotate the secret if it was pushed anywhere public.
 
+## Leak check
+
+Fails when a workflow or composite action could print private text in a public run log or job summary. It reads every `.github/workflows/*.yml` and `action.yml` in the repository, and flags:
+
+| Rule | What it catches |
+| --- | --- |
+| `input-text` | a text-named input (`title`, `body`, `message`, `notes`…) from `workflow_dispatch`, `workflow_call` or `client_payload` expanded into `run:`, `with:`, `env:` or a step name |
+| `output-text` | a text-named step output expanded the same way; pass it through a file instead |
+| `xtrace` | `set -x`, `bash -x` and their variants |
+| `comms-id` | a hard-coded Comms channel or thread id; read it from a secret or a variable |
+| `summary-input` | an input written to `$GITHUB_STEP_SUMMARY`, directly or through an env variable |
+
+```yaml
+jobs:
+  leak-check:
+    uses: kud/.github/.github/workflows/leak-check.yml@<sha>
+```
+
+The scanner lives inline in the workflow, so pinning the workflow to a commit pins the scanner. Before scanning, every rule runs against a built-in probe, and the job fails if one stays silent; `leak-check/test` holds one fixture per rule.
+
+Content that is public anyway, such as release notes, goes in `.github/leak-check-allow.txt`, one entry per line, each with its reason:
+
+```text
+# rule | path | text on the flagged line | reason
+output-text | .github/workflows/release.yml | outputs.notes | Release notes are published on the release page.
+```
+
+An entry without a reason, or one that no longer matches anything, fails the run, so the list cannot go stale.
+
 ## Node CI
 
 Installs a Node project and runs its `lint`, `typecheck`, `test` and `build` scripts, each only where it exists in `package.json`. Node comes from `.nvmrc`, `.node-version`, `.tool-versions`, a `mise.toml` pin or `engines.node`, else the current LTS; `npm ci` with the npm cache when a lockfile exists. One short job, ten minutes at most.

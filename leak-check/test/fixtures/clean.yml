@@ -1,0 +1,25 @@
+# Routes that must stay quiet: paths and ids are not text, if: is not printed,
+# set -euo pipefail does not trace, and a word that happens to start with Ch
+# is not an id: Characteristically.
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        type: string
+      version:
+        type: string
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    if: ${{ inputs.title != '' }}
+    steps:
+      - run: |
+          set -euo pipefail
+          printf '%s' "$TITLE" > "$RUNNER_TEMP/title.md"
+        env:
+          VERSION: ${{ inputs.version }}
+      - uses: some/notify@v1
+        with:
+          title-file: ${{ runner.temp }}/title.md
+          channel-id: ${{ vars.CHANNEL }}
+          thread-id: ${{ steps.alert.outputs.thread-id }}

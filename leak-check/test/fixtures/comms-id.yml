@@ -1,0 +1,8 @@
+on: push
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    env:
+      CHANNEL: ChZz9aQ2wErTy7uIoP3sD
+    steps:
+      - run: ./alert.sh
