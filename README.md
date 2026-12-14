@@ -39,7 +39,7 @@ The concurrency group cancels a run once a newer push supersedes it, which matte
 
 ## Comms thread
 
-A composite action that opens a thread in a [Todoist Comms](https://comms.todoist.com) channel, or closes one, as whoever owns the token: one thread per alert, closed once the problem is gone. It runs as a step in the calling job, with the runner's own Node.js and no dependencies.
+A composite action that opens a thread in a [Todoist Comms](https://comms.todoist.com) channel, or replies to, closes or reopens one, as whoever owns the token: one thread per alert, closed once the problem is gone. It runs as a step in the calling job, with the runner's own Node.js and no dependencies.
 
 ```yaml
 - id: alert
@@ -62,12 +62,13 @@ A composite action that opens a thread in a [Todoist Comms](https://comms.todois
 | Input        | Meaning                                                                                     |
 | ------------ | ------------------------------------------------------------------------------------------- |
 | `token`      | Comms API token of the posting account (a dedicated account posts under its own name)     |
-| `mode`       | `open` (default) or `close`                                                                 |
+| `mode`       | `open` (default), `reply`, `close` or `reopen`                                              |
 | `channel-id` | channel to open the thread in                                                               |
-| `thread-id`  | thread to close                                                                             |
+| `thread-id`  | thread to reply to, close or reopen                                                         |
 | `title`      | thread title, on open                                                                       |
-| `content`    | thread body, or the closing comment; Markdown                                               |
-| `notify`     | `channel` (everyone in it) or `quiet`; defaults to `channel` on open, `quiet` on close     |
+| `content`    | thread body, or the comment; Markdown                                                       |
+| `notify`     | `channel` (everyone in it) or `quiet`; defaults to `channel` on open, `quiet` otherwise    |
+| `recipients` | comma-separated numeric user ids to notify instead of `notify`                              |
 | `dry-run`    | `"true"` prints the request instead of sending it                                           |
 
-Outputs: `thread-id`, and `url` on open. A thread is closed by a comment carrying `thread_action: "close"`, and every new post carries an id minted by the client (UUIDv7, base58), both as the official [`comms-sdk-typescript`](https://github.com/Doist/comms-sdk-typescript) does. Bad input stops before any request (exit 2); an API error exits 1 with its status.
+Outputs: `thread-id`, and `url` on open. A thread is closed or reopened by a comment carrying `thread_action: "close"` or `"reopen"`; Comms refuses a plain reply on a closed thread, so reopen it first; and every new post carries an id minted by the client (UUIDv7, base58), both as the official [`comms-sdk-typescript`](https://github.com/Doist/comms-sdk-typescript) does. Bad input stops before any request (exit 2); an API error exits 1 with its status.

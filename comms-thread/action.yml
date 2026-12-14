@@ -1,5 +1,5 @@
 name: Comms thread
-description: Open a thread in a Todoist Comms channel, or close one, as whoever owns the token.
+description: Open a thread in a Todoist Comms channel, or reply to, close or reopen one, as whoever owns the token.
 
 # A composite action, not a reusable workflow: it runs as a step inside the
 # caller's job, so an alert costs no extra job. No checkout and no setup-node:
@@ -10,22 +10,25 @@ inputs:
     description: The Comms API token of the posting account
     required: true
   mode:
-    description: '"open" a new thread, or "close" an existing one'
+    description: '"open" a new thread, or "reply" to, "close" or "reopen" an existing one'
     default: open
   channel-id:
     description: Channel to open the thread in (mode open)
     default: ""
   thread-id:
-    description: Thread to close (mode close)
+    description: Thread to reply to, close or reopen (every mode but open)
     default: ""
   title:
     description: Thread title (mode open)
     default: ""
   content:
-    description: Thread body (open) or closing comment (close); Markdown
+    description: Thread body (open) or the comment (reply, close, reopen); Markdown
     required: true
   notify:
-    description: '"channel" (everyone in the channel) or "quiet"; defaults to channel on open, quiet on close'
+    description: '"channel" (everyone in the channel) or "quiet"; defaults to channel on open, quiet otherwise'
+    default: ""
+  recipients:
+    description: Comma-separated numeric user ids to notify instead; overrides notify
     default: ""
   dry-run:
     description: Print the request instead of sending it
@@ -33,7 +36,7 @@ inputs:
 
 outputs:
   thread-id:
-    description: The opened or closed thread's id
+    description: The thread's id (opened, replied to, closed or reopened)
     value: ${{ steps.post.outputs.thread-id }}
   url:
     description: Web link to the opened thread (mode open)
@@ -52,5 +55,6 @@ runs:
         COMMS_TITLE: ${{ inputs.title }}
         COMMS_CONTENT: ${{ inputs.content }}
         COMMS_NOTIFY: ${{ inputs.notify }}
+        COMMS_RECIPIENTS: ${{ inputs.recipients }}
         DRY_RUN: ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
       run: node "$GITHUB_ACTION_PATH/post.js" $DRY_RUN

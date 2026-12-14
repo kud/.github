@@ -23,6 +23,28 @@ describe("buildRequest", () => {
     })
   })
 
+  it("replies without a thread_action, quietly by default", () => {
+    const request = buildRequest({ mode: "reply", threadId: THREAD, content: "Still failing" }, fixedId)
+    assert.deepEqual(request, {
+      path: "comments/add",
+      body: { id: "NEW-ID", thread_id: THREAD, content: "Still failing", recipients: [], groups: [] },
+    })
+  })
+
+  it("reopens with a comment carrying thread_action reopen", () => {
+    const request = buildRequest({ mode: "reopen", threadId: THREAD, content: "Back again" }, fixedId)
+    assert.equal(request.path, "comments/add")
+    assert.equal(request.body.thread_action, "reopen")
+  })
+
+  it("notifies exactly the given recipients, over notify", () => {
+    const request = buildRequest(
+      { mode: "reply", threadId: THREAD, content: "c", notify: "channel", recipients: " 123, 456 " },
+      fixedId,
+    )
+    assert.deepEqual([request.body.recipients, request.body.groups], [[123, 456], []])
+  })
+
   it("lets the caller choose the audience", () => {
     const open = buildRequest({ channelId: CHANNEL, title: "t", content: "c", notify: "quiet" }, fixedId)
     assert.deepEqual(open.body.groups, [])
@@ -37,7 +59,9 @@ describe("buildRequest", () => {
       { channelId: CHANNEL, content: "c" },
       { channelId: CHANNEL, title: "t", content: "  " },
       { mode: "close", content: "c" },
-      { mode: "reopen", threadId: THREAD, content: "c" },
+      { mode: "archive", threadId: THREAD, content: "c" },
+      { mode: "reply", content: "c" },
+      { mode: "reply", threadId: THREAD, content: "c", recipients: "erwann" },
       { channelId: CHANNEL, title: "t", content: "c", notify: "everyone" },
     ]
     for (const input of cases) assert.throws(() => buildRequest(input, fixedId), InputError, JSON.stringify(input))
