@@ -69,6 +69,8 @@ A composite action that opens a thread in a [Todoist Comms](https://comms.todois
 | `content`    | thread body, or the comment; Markdown                                                       |
 | `notify`     | `channel` (everyone in it) or `quiet`; defaults to `channel` on open, `quiet` otherwise    |
 | `recipients` | comma-separated numeric user ids to notify instead of `notify`                              |
+| `inputs-from-event` | `"true"` reads `title` and `content` from the `workflow_dispatch` inputs, so they stay out of the run log (public on a public repo) |
+| `id`         | id of the new thread or comment, minted by the caller (`node post.js --new-id`), so a dispatcher knows the thread id in advance |
 | `dry-run`    | `"true"` prints the request instead of sending it                                           |
 
 Outputs: `thread-id`, and `url` on open. A thread is closed or reopened by a comment carrying `thread_action: "close"` or `"reopen"`; Comms refuses a plain reply on a closed thread, so reopen it first; and every new post carries an id minted by the client (UUIDv7, base58), both as the official [`comms-sdk-typescript`](https://github.com/Doist/comms-sdk-typescript) does. Bad input stops before any request (exit 2); an API error exits 1 with its status.
