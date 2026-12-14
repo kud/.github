@@ -20,6 +20,7 @@ const main = async () => {
     title: env.COMMS_TITLE,
     content: env.COMMS_CONTENT,
     notify: env.COMMS_NOTIFY,
+    recipients: env.COMMS_RECIPIENTS,
   })
 
   if (dryRun) {
@@ -38,8 +39,9 @@ const main = async () => {
     output("url", url)
     console.log(`Opened thread ${result.id ?? "(no id returned)"} ${url}`)
   } else {
+    const done = { close: "Closed", reopen: "Reopened" }[env.COMMS_MODE] ?? "Replied in"
     output("thread-id", request.body.thread_id)
-    console.log(`Closed thread ${request.body.thread_id}`)
+    console.log(`${done} thread ${request.body.thread_id}`)
   }
 }
 

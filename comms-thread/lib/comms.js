@@ -1,8 +1,10 @@
 import { isCommsId, newId } from "./id.js"
 
-// The two calls a notifier needs, as @todoist/comms-sdk makes them: a thread is
-// opened with threads/add, and closed by a comment carrying
-// thread_action "close" (there is no threads/close route).
+// The calls a notifier needs, as @todoist/comms-sdk makes them: a thread is
+// opened with threads/add; a reply is a comment (comments/add); a thread is
+// closed or reopened by a comment carrying thread_action "close" or "reopen"
+// (there is no threads/close route). Comms refuses a plain comment on a
+// closed thread, so a reply to one goes in as "reopen".
 
 export const BASE = "https://comms.todoist.com/api/v1.0"
 
@@ -21,16 +23,37 @@ const commsId = (value, name) => {
 
 // "channel" tags the post "Everyone in channel"; "quiet" notifies nobody.
 // Left out, Comms would fall back to the channel's own defaults, which is
-// exactly the surprise an alert should not depend on.
-const audience = (notify) => {
+// exactly the surprise an alert should not depend on. Explicit recipients
+// (numeric user ids, comma-separated) notify exactly those people instead.
+const userIds = (value) =>
+  String(value)
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean)
+    .map((id) => {
+      if (!/^\d+$/.test(id)) throw new InputError(`recipients must be numeric user ids, not "${id}"`)
+      return Number(id)
+    })
+
+const audience = (notify, recipients) => {
+  if (recipients && String(recipients).trim()) return { recipients: userIds(recipients), groups: [] }
   if (notify === "channel") return { groups: ["EVERYONE"] }
   if (notify === "quiet") return { recipients: [], groups: [] }
   throw new InputError(`notify must be "channel" or "quiet", not "${notify}"`)
 }
 
+// Every mode but "open" is a comment on an existing thread; the value is the
+// thread_action it carries, if any.
+const COMMENT_MODES = new Map([
+  ["reply", null],
+  ["close", "close"],
+  ["reopen", "reopen"],
+])
+
 export const buildRequest = (input, makeId = newId) => {
   const mode = input.mode || "open"
   const notify = input.notify || (mode === "open" ? "channel" : "quiet")
+  const who = () => audience(notify, input.recipients)
 
   if (mode === "open") {
     return {
@@ -40,23 +63,24 @@ export const buildRequest = (input, makeId = newId) => {
         channel_id: commsId(input.channelId, "channel-id"),
         title: need(input.title, "title"),
         content: need(input.content, "content"),
-        ...audience(notify),
+        ...who(),
       },
     }
   }
-  if (mode === "close") {
+  if (COMMENT_MODES.has(mode)) {
+    const action = COMMENT_MODES.get(mode)
     return {
       path: "comments/add",
       body: {
         id: makeId(),
         thread_id: commsId(input.threadId, "thread-id"),
         content: need(input.content, "content"),
-        thread_action: "close",
-        ...audience(notify),
+        ...(action ? { thread_action: action } : {}),
+        ...who(),
       },
     }
   }
-  throw new InputError(`mode must be "open" or "close", not "${mode}"`)
+  throw new InputError(`mode must be "open", "reply", "close" or "reopen", not "${mode}"`)
 }
 
 export const threadUrl = ({ workspace_id: ws, channel_id: ch, id }) =>
