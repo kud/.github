@@ -1,0 +1,8 @@
+on: repository_dispatch
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          BODY: ${{ github.event.client_payload.body }}
+        run: ./post.sh

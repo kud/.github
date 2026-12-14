@@ -1,0 +1,9 @@
+on: push
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - id: compose
+        run: echo "message=hello" >> "$GITHUB_OUTPUT"
+      - run: |
+          curl -d "${{ steps.compose.outputs.message }}" https://example.com/hook

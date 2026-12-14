@@ -1,0 +1,12 @@
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TAG: ${{ inputs.tag }}
+        run: echo "Requested $TAG" >> "$GITHUB_STEP_SUMMARY"

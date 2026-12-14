@@ -1,0 +1,13 @@
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOT
+          Requested ${{ inputs.tag }}
+          EOT
