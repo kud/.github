@@ -83,6 +83,24 @@ export const buildRequest = (input, makeId = newId) => {
   throw new InputError(`mode must be "open", "reply", "close" or "reopen", not "${mode}"`)
 }
 
+// The title and content of a message never reach the run log, which is
+// public on a public repository: a dry run prints their length instead, and
+// an API error that echoes them back has them cut out.
+const PRIVATE_FIELDS = ["title", "content"]
+
+export const redact = (request) => {
+  const body = { ...request.body }
+  for (const field of PRIVATE_FIELDS) {
+    if (typeof body[field] === "string") body[field] = `[${field}: ${body[field].length} characters, redacted]`
+  }
+  return { ...request, body }
+}
+
+const scrub = (text, body = {}) =>
+  PRIVATE_FIELDS.map((field) => body[field])
+    .filter((value) => typeof value === "string" && value.length > 0)
+    .reduce((out, value) => out.split(value).join("[redacted]"), text)
+
 export const threadUrl = ({ workspace_id: ws, channel_id: ch, id }) =>
   ws && ch && id ? `https://comms.todoist.com/${ws}/ch/${ch}/t/${id}/` : ""
 
@@ -94,11 +112,11 @@ export const send = async ({ token, path, body }, fetchImpl = fetch) => {
   })
   const text = await response.text()
   if (!response.ok) {
-    throw new Error(`Comms answered ${response.status} on ${path}: ${text.slice(0, 500)}`)
+    throw new Error(`Comms answered ${response.status} on ${path}: ${scrub(text, body).slice(0, 500)}`)
   }
   try {
     return JSON.parse(text)
   } catch {
-    throw new Error(`Comms answered ${response.status} on ${path} with no JSON: ${text.slice(0, 200)}`)
+    throw new Error(`Comms answered ${response.status} on ${path} with no JSON: ${scrub(text, body).slice(0, 200)}`)
   }
 }
