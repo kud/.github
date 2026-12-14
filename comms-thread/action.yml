@@ -22,8 +22,14 @@ inputs:
     description: Thread title (mode open)
     default: ""
   content:
-    description: Thread body (open) or the comment (reply, close, reopen); Markdown
-    required: true
+    description: Thread body (open) or the comment (reply, close, reopen); Markdown. Leave empty with inputs-from-event
+    default: ""
+  inputs-from-event:
+    description: '"true" reads title and content from the workflow_dispatch inputs of the same names, so they never appear in the run log'
+    default: "false"
+  id:
+    description: Id for the new thread (open) or comment (other modes), minted by the caller with `node post.js --new-id`; empty mints one
+    default: ""
   notify:
     description: '"channel" (everyone in the channel) or "quiet"; defaults to channel on open, quiet otherwise'
     default: ""
@@ -56,5 +62,7 @@ runs:
         COMMS_CONTENT: ${{ inputs.content }}
         COMMS_NOTIFY: ${{ inputs.notify }}
         COMMS_RECIPIENTS: ${{ inputs.recipients }}
+        COMMS_INPUTS_FROM_EVENT: ${{ inputs.inputs-from-event }}
+        COMMS_ID: ${{ inputs.id }}
         DRY_RUN: ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
       run: node "$GITHUB_ACTION_PATH/post.js" $DRY_RUN
