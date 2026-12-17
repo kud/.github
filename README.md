@@ -4,7 +4,7 @@ Shared GitHub Actions workflows for my repositories.
 
 ## Secrets scan
 
-Scans the commits each push or pull request brings for credentials, with [betterleaks](https://betterleaks.com): its built-in rules plus [`betterleaks/sensitive.toml`](betterleaks/sensitive.toml), which catches credentials carried in URLs (`?token=…`, `user:pass@host`, public share links). A repository with its own `.betterleaks.toml` or `.gitleaks.toml` keeps it.
+Scans the commits each push or pull request brings for credentials, with [betterleaks](https://betterleaks.com): its built-in rules plus [`betterleaks/sensitive.toml`](betterleaks/sensitive.toml), which catches credentials carried in URLs (`?token=…`, `user:pass@host`, public share links) and a few token formats betterleaks 2 dropped. A repository with its own `.betterleaks.toml` or `.gitleaks.toml` keeps it, read as it was before the commits being scanned, so a change cannot excuse its own secret. One in the format of betterleaks 1 cannot load: the shared rules are used, and the log says so.
 
 Add it to a repository's workflow:
 
