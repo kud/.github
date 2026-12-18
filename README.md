@@ -66,6 +66,34 @@ jobs:
 
 The concurrency group cancels a run once a newer push supersedes it, which matters on private repositories, whose minutes are metered. `with: { scripts: "typecheck build lint" }` changes which scripts run and in what order, for a linter that reads the build output.
 
+## npm release
+
+Publishes an npm package with provenance and tags the release, so a release finishes without anyone pushing a tag by hand. A push to `main` whose `package.json` version has no `v<version>` tag yet is published, then tagged `v<version>` (annotated, message `<version>`) on that commit; once the tag exists, a push does nothing. A tag pushed by hand still publishes, after checking it matches `package.json`. A publish is skipped whenever npm already has the version, so the two paths never publish twice, and publishing comes before tagging, so a failed publish is retried by re-running.
+
+The caller must be `.github/workflows/release.yml`: npm checks a trusted publisher against the calling workflow's file name, not this one. It grants both permissions and holds the concurrency group (a group of the same name in the called workflow would deadlock):
+
+```yaml
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    permissions:
+      contents: write
+      id-token: write
+    uses: kud/.github/.github/workflows/npm-release.yml@<sha>
+```
+
+Pin it to a commit: it publishes, so a change here should reach a package only when that package moves its pin. Node comes from `with: { node-version: … }`, else as in Node CI. A release is a version bump on `main`, for example `git lzv patch --no-tag` through a pull request. `npm-release/test` runs the release plan against a fake git and npm, one case per path.
+
 ## Comms thread
 
 A composite action that opens a thread in a [Todoist Comms](https://comms.todoist.com) channel, or replies to, closes or reopens one, as whoever owns the token: one thread per alert, closed once the problem is gone. It runs as a step in the calling job, with the runner's own Node.js and no dependencies.

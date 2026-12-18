@@ -1,0 +1,172 @@
+name: npm release
+
+# Reusable: publishes an npm package with provenance and tags the release, so
+# a release finishes without anyone pushing a tag by hand.
+#
+#   push to main   package.json's version has no v<version> tag yet: publish,
+#                  then create the annotated tag v<version> (message <version>)
+#                  on that commit. The tag already exists: nothing to do.
+#   push of v*     the tag must match package.json's version: publish.
+#
+# Publishing happens before tagging, so a failed publish leaves the tag missing
+# and a re-run retries it. A publish is skipped whenever npm already has the
+# version, so a hand-pushed tag and its main push never publish twice. Both
+# steps live in one run because a tag pushed with GITHUB_TOKEN starts no other
+# workflow.
+#
+# Node comes from the node-version input, else as in node-ci.yml: .nvmrc,
+# .node-version, .tool-versions, a mise.toml pin or engines.node, else LTS.
+#
+# npm checks the trusted publisher against the CALLING workflow's file name,
+# so keep the caller at .github/workflows/release.yml, the file the npm
+# trusted publisher names. Grant both permissions in the caller, and put the
+# concurrency group there too (a group of the same name here would deadlock):
+#
+#   name: Release
+#
+#   on:
+#     push:
+#       branches: [main]
+#       tags: ["v*.*.*"]
+#
+#   concurrency:
+#     group: release
+#     cancel-in-progress: false
+#
+#   jobs:
+#     release:
+#       permissions:
+#         contents: write
+#         id-token: write
+#       uses: kud/.github/.github/workflows/npm-release.yml@<sha>
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Node version to build and publish with; detected when empty
+        type: string
+        default: ""
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      # Runs on the runner's own Node, before setup-node writes an npm auth
+      # line, so the npm lookup is a plain anonymous read.
+      - name: Decide
+        id: plan
+        run: |
+          cat > "$RUNNER_TEMP/plan.sh" <<'PLAN'
+          #!/usr/bin/env bash
+          # Prints the release plan as key=value lines. Reads GITHUB_REF_TYPE and
+          # GITHUB_REF_NAME; asks the origin remote for the tag and npm for the version.
+          set -euo pipefail
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          tag="v${version}"
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ "$GITHUB_REF_NAME" != "$tag" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
+              exit 1
+            fi
+            create_tag=false
+          elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
+            echo "$tag already exists: nothing to release." >&2
+            echo "release=false"
+            exit 0
+          else
+            create_tag=true
+          fi
+
+          published=$(npm view "${name}@${version}" version 2>/dev/null || true)
+          if [[ "$published" == "$version" ]]; then
+            echo "${name}@${version} is already on npm: skipping publish." >&2
+            publish=false
+          else
+            publish=true
+          fi
+
+          echo "release=true"
+          echo "version=${version}"
+          echo "tag=${tag}"
+          echo "create_tag=${create_tag}"
+          echo "publish=${publish}"
+          PLAN
+          bash "$RUNNER_TEMP/plan.sh" > "$RUNNER_TEMP/plan.out"
+          cat "$RUNNER_TEMP/plan.out"
+          cat "$RUNNER_TEMP/plan.out" >> "$GITHUB_OUTPUT"
+
+      - name: Find the Node version
+        id: node
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          PINNED: ${{ inputs.node-version }}
+        run: |
+          file="" version="$PINNED"
+          if [ -z "$version" ]; then
+            if [ -f .nvmrc ]; then file=.nvmrc
+            elif [ -f .node-version ]; then file=.node-version
+            elif [ -f .tool-versions ] && grep -q '^nodejs ' .tool-versions; then file=.tool-versions
+            else
+              for f in mise.toml .mise.toml; do
+                [ -f "$f" ] || continue
+                version=$(sed -n 's/^[[:space:]]*node[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$f" | head -n 1)
+                [ -n "$version" ] && break
+              done
+              if [ -z "$version" ]; then
+                if node -e 'process.exit(require("./package.json").engines?.node ? 0 : 1)'; then file=package.json
+                else version="lts/*"
+                fi
+              fi
+            fi
+          fi
+          echo "Node from: ${file:-$version}"
+          { echo "file=$file"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+          node-version-file: ${{ steps.node.outputs.file }}
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs a recent npm CLI.
+      - name: Update npm
+        if: steps.plan.outputs.publish == 'true'
+        run: npm install -g npm@latest
+
+      - name: Install dependencies
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+          else npm install --no-audit --no-fund
+          fi
+
+      - name: Build
+        if: steps.plan.outputs.publish == 'true'
+        run: npm run build --if-present
+
+      - name: Publish
+        if: steps.plan.outputs.publish == 'true'
+        run: npm publish --access public --provenance
+
+      - name: Tag
+        if: steps.plan.outputs.create_tag == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/${TAG}"
