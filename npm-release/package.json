@@ -1,0 +1,13 @@
+{
+  "name": "npm-release",
+  "private": true,
+  "type": "module",
+  "description": "Tests for the reusable npm-release workflow's release plan",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
