@@ -13,3 +13,18 @@ updates:
       major:
         patterns: ["*"]
         update-types: ["major"]
+  - package-ecosystem: "npm"
+    directories:
+      - "/comms-thread"
+      - "/leak-check"
+      - "/npm-release"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    groups:
+      minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      major:
+        patterns: ["*"]
+        update-types: ["major"]
