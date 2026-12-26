@@ -1,3 +1,4 @@
+import { InputError, rejected, unreachable, unreadable } from "./errors.js"
 import { isCommsId, newId } from "./id.js"
 
 // The calls a notifier needs, as @todoist/comms-sdk makes them: a thread is
@@ -8,7 +9,7 @@ import { isCommsId, newId } from "./id.js"
 
 export const BASE = "https://comms.todoist.com/api/v1.0"
 
-export class InputError extends Error {}
+export { InputError }
 
 const need = (value, name) => {
   if (!value || !String(value).trim()) throw new InputError(`${name} is required`)
@@ -17,7 +18,7 @@ const need = (value, name) => {
 
 const commsId = (value, name) => {
   need(value, name)
-  if (!isCommsId(value)) throw new InputError(`${name} is not a Comms id: ${value}`)
+  if (!isCommsId(value)) throw new InputError(`${name} is not a Comms id`)
   return value
 }
 
@@ -31,7 +32,7 @@ const userIds = (value) =>
     .map((id) => id.trim())
     .filter(Boolean)
     .map((id) => {
-      if (!/^\d+$/.test(id)) throw new InputError(`recipients must be numeric user ids, not "${id}"`)
+      if (!/^\d+$/.test(id)) throw new InputError("recipients must be numeric user ids")
       return Number(id)
     })
 
@@ -39,7 +40,7 @@ const audience = (notify, recipients) => {
   if (recipients && String(recipients).trim()) return { recipients: userIds(recipients), groups: [] }
   if (notify === "channel") return { groups: ["EVERYONE"] }
   if (notify === "quiet") return { recipients: [], groups: [] }
-  throw new InputError(`notify must be "channel" or "quiet", not "${notify}"`)
+  throw new InputError('notify must be "channel" or "quiet"')
 }
 
 // Every mode but "open" is a comment on an existing thread; the value is the
@@ -80,12 +81,12 @@ export const buildRequest = (input, makeId = newId) => {
       },
     }
   }
-  throw new InputError(`mode must be "open", "reply", "close" or "reopen", not "${mode}"`)
+  throw new InputError('mode must be "open", "reply", "close" or "reopen"')
 }
 
 // The title and content of a message never reach the run log, which is
 // public on a public repository: a dry run prints their length instead, and
-// an API error that echoes them back has them cut out.
+// an error never quotes an answer (errors.js).
 const PRIVATE_FIELDS = ["title", "content"]
 
 export const redact = (request) => {
@@ -96,27 +97,37 @@ export const redact = (request) => {
   return { ...request, body }
 }
 
-const scrub = (text, body = {}) =>
-  PRIVATE_FIELDS.map((field) => body[field])
-    .filter((value) => typeof value === "string" && value.length > 0)
-    .reduce((out, value) => out.split(value).join("[redacted]"), text)
+// Ids and links come back from the server too: only well-formed ones count.
+export const threadId = ({ id }) => (isCommsId(id) ? id : "")
 
 export const threadUrl = ({ workspace_id: ws, channel_id: ch, id }) =>
-  ws && ch && id ? `https://comms.todoist.com/${ws}/ch/${ch}/t/${id}/` : ""
+  /^\d+$/.test(String(ws)) && isCommsId(ch) && isCommsId(id) ? `https://comms.todoist.com/${ws}/ch/${ch}/t/${id}/` : ""
+
+const parseObject = (text) => {
+  try {
+    const value = JSON.parse(text)
+    return value !== null && typeof value === "object" ? value : undefined
+  } catch {
+    return undefined
+  }
+}
 
 export const send = async ({ token, path, body }, fetchImpl = fetch) => {
-  const response = await fetchImpl(`${BASE}/${path}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  })
-  const text = await response.text()
-  if (!response.ok) {
-    throw new Error(`Comms answered ${response.status} on ${path}: ${scrub(text, body).slice(0, 500)}`)
-  }
+  let response
+  let text
   try {
-    return JSON.parse(text)
-  } catch {
-    throw new Error(`Comms answered ${response.status} on ${path} with no JSON: ${scrub(text, body).slice(0, 200)}`)
+    response = await fetchImpl(`${BASE}/${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    text = await response.text()
+  } catch (error) {
+    // A refusal whose body was cut off still has its status to report.
+    throw response && !response.ok ? rejected(response.status, path, "") : unreachable(path, error)
   }
+  if (!response.ok) throw rejected(response.status, path, text)
+  const result = parseObject(text)
+  if (!result) throw unreadable(response.status, path)
+  return result
 }
