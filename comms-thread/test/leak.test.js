@@ -89,11 +89,11 @@ describe("post.js output", () => {
     assert.deepEqual(leaked(log), [])
   })
 
-  it("cuts the text out of an API error that echoes it back", async () => {
+  it("keeps the answer out of an API error that echoes the text back", async () => {
     const echo = async (_url, init) => ({ ok: false, status: 400, text: async () => `bad request: ${init.body}` })
     await assert.rejects(
       send({ token: "t", path: "threads/add", body: { title: SECRET_TITLE, content: SECRET_CONTENT } }, echo),
-      (error) => /400/.test(error.message) && /\[redacted\]/.test(error.message) && leaked(error.message).length === 0,
+      (error) => /400/.test(error.message) && leaked(error.message).length === 0,
     )
   })
 

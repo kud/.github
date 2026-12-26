@@ -1,5 +1,6 @@
 import { appendFileSync, readFileSync } from "node:fs"
-import { buildRequest, InputError, redact, send, threadUrl } from "./lib/comms.js"
+import { buildRequest, redact, send, threadId, threadUrl } from "./lib/comms.js"
+import { InputError, printable } from "./lib/errors.js"
 import { isCommsId, newId } from "./lib/id.js"
 
 // Entry point of the composite action. Inputs arrive as COMMS_* variables
@@ -28,8 +29,12 @@ const output = (name, value) => {
 }
 
 const fromEvent = () => {
-  const inputs = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs ?? {}
-  return { title: inputs.title, content: inputs.content }
+  try {
+    const inputs = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8")).inputs ?? {}
+    return { title: inputs.title, content: inputs.content }
+  } catch {
+    throw new InputError("the dispatch event cannot be read")
+  }
 }
 
 const fromFile = (path, name) => {
@@ -37,7 +42,7 @@ const fromFile = (path, name) => {
   try {
     return readFileSync(path, "utf8").replace(/\n$/, "")
   } catch (error) {
-    throw new InputError(`${name} cannot be read: ${error.code ?? error.message}`)
+    throw new InputError(`${name} cannot be read: ${error.code ?? "unknown reason"}`)
   }
 }
 
@@ -50,7 +55,7 @@ const message = () =>
 
 const presetId = () => {
   if (!env.COMMS_ID) return undefined
-  if (!isCommsId(env.COMMS_ID)) throw new InputError(`COMMS_ID is not a Comms id: ${env.COMMS_ID}`)
+  if (!isCommsId(env.COMMS_ID)) throw new InputError("COMMS_ID is not a Comms id")
   return () => env.COMMS_ID
 }
 
@@ -82,9 +87,10 @@ const main = async () => {
 
   if (request.path === "threads/add") {
     const url = threadUrl(result)
-    output("thread-id", result.id ?? "")
+    const id = threadId(result)
+    output("thread-id", id)
     output("url", url)
-    console.log(`Opened thread ${result.id ?? "(no id returned)"} ${url}`)
+    console.log(`Opened thread ${id || "(no id returned)"} ${url}`)
   } else {
     const done = { close: "Closed", reopen: "Reopened" }[env.COMMS_MODE] ?? "Replied in"
     output("thread-id", request.body.thread_id)
@@ -93,6 +99,6 @@ const main = async () => {
 }
 
 main().catch((error) => {
-  console.log(`::error::${error.message}`)
+  console.log(`::error::${printable(error)}`)
   process.exit(error instanceof InputError ? 2 : 1)
 })
